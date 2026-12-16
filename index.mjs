@@ -373,7 +373,37 @@ function streamTurn(response, { model, plan, body, signal, onEnd, onCancel }) {
 
 // ---- the plugin ---------------------------------------------------------
 
-function createPlugin() {
+function createPlugin(ctx = {}) {
+  async function persistAuth(updated) {
+    try { await ctx?.client?.auth?.set?.({ path: { id: ID }, body: updated }) } catch {}
+  }
+  async function freshAuth(auth) {
+    try {
+      const creds = credsOf(auth)
+      if (!creds) return auth
+      let exp = 0
+      try { exp = Number(JSON.parse(atob(creds.token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).exp || 0) } catch {}
+      const ref = String(auth?.refresh || auth?.metadata?.refresh || "").trim()
+      if (!exp || exp * 1000 - 60000 > Date.now() || !ref) return auth
+      const r = await fetch("https://web.tabbit.com/api/v0/oauth/token", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://web.tabbit.com" },
+        body: new URLSearchParams({
+          client_id: "2dd8eb4c1ed9c344d173",
+          client_secret: "fa03b81f164397addeea1551265f2e1e21183ecc",
+          grant_type: "refresh_token",
+          refresh_token: ref,
+        }).toString(),
+      })
+      if (!r.ok) return auth
+      const j = await r.json().catch(() => ({}))
+      const nt = String(j.access_token || j.token || "").trim()
+      if (!nt) return auth
+      const next = { ...auth, key: nt, refresh: (j.refresh_token || ref), expires: (Date.now() + (Number(j.expires_in) || 604800) * 1000) }
+      await persistAuth(next)
+      return next
+    } catch { return auth }
+  }
   async function chat(getAuth, request) {
     const body = await request.json()
     const model = stripModel(body?.model)
@@ -381,7 +411,7 @@ function createPlugin() {
     const messages = Array.isArray(body?.messages) ? body.messages : []
     if (!messages.length) throw new TabbitError("tabbit: no messages were sent", { status: 400 })
 
-    const auth = await getAuth()
+    const auth = await freshAuth(await getAuth())
     const creds = credsOf(auth)
     if (!creds) throw Object.assign(new TabbitError("tabbit: not signed in", { status: 401 }), { signIn: "expired" })
 
@@ -604,12 +634,13 @@ function createPlugin() {
                 const tbody = await tr.text()
                 if (!tr.ok) return { type: "failed", error: "换 token 失败：" + tbody.slice(0, 160) }
                 let token = ""
-                try { const tj = JSON.parse(tbody); token = tj.access_token || tj.token || "" } catch {}
+                let refreshTok = ""
+                try { const tj = JSON.parse(tbody); token = tj.access_token || tj.token || ""; refreshTok = tj.refresh_token || tj.refreshToken || "" } catch {}
                 if (!token) return { type: "failed", error: "换 token 返回里没 access_token：" + tbody.slice(0, 120) }
                 let userId = loginUid
                 if (!userId) { try { userId = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sub || "" } catch {} }
-                return { type: "success", key: token, accountId: userId || undefined,
-                         metadata: { userId, source: "sms", site: "https://web.tabbit.com" } }
+                return { type: "success", key: token, refresh: refreshTok || "", accountId: userId || undefined,
+                         metadata: { userId, source: "sms", site: "https://web.tabbit.com", refresh: refreshTok || "" } }
               },
             }
           },
@@ -622,14 +653,14 @@ function createPlugin() {
       // waits for its longer one. Tabbit's sign-in is the desktop pet's
       // activity, and today it is the only scene the service takes.
       async checkin(getAuth) {
-        const auth = await getAuth()
+        const auth = await freshAuth(await getAuth())
         const creds = credsOf(auth)
         if (!creds) return { outcome: "failed", message: "tabbit: not signed in" }
         return await checkinOf(creds)
       },
 
       async usage(getAuth) {
-        const auth = await getAuth()
+        const auth = await freshAuth(await getAuth())
         const creds = credsOf(auth)
         if (!creds) return { windows: [] }
         try {
@@ -651,7 +682,7 @@ function createPlugin() {
 
 // The plugin function. magpie calls every exported function as a plugin, so
 // the internals stay reachable through `_internal` only.
-export const TabbitPlugin = async () => createPlugin()
+export const TabbitPlugin = async (ctx = {}) => createPlugin(ctx)
 
 export const _internal = {
   createPlugin,
