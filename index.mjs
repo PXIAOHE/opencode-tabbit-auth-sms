@@ -574,7 +574,9 @@ function createPlugin() {
             }).catch((e) => ({ ok: false, text: async () => String(e) }))
             if (!sent.ok) return { type: "failed", error: "发送验证码失败：" + String(await sent.text()).slice(0, 160) }
             return {
+              url: "",
               instructions: "验证码已发送到 " + phone.slice(0, 3) + "****" + phone.slice(-4) + "，请输入收到的验证码。",
+              method: "code",
               callback: async (code) => {
                 const smsCode = String(code || "").trim()
                 if (!/^\d{4,8}$/.test(smsCode)) return { type: "failed", error: "请输入数字验证码" }
