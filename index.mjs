@@ -382,9 +382,11 @@ function createPlugin(ctx = {}) {
       const creds = credsOf(auth)
       if (!creds) return auth
       let exp = 0
-      try { exp = Number(JSON.parse(atob(creds.token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).exp || 0) } catch {}
+      let sc = ""
+      try { const cl = JSON.parse(atob(creds.token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); exp = Number(cl.exp || 0); sc = String(cl.scope || "") } catch {}
       const ref = String(auth?.refresh || auth?.metadata?.refresh || "").trim()
-      if (!exp || exp * 1000 - 60000 > Date.now() || !ref) return auth
+      if (!ref) return auth
+      if (exp && exp * 1000 - 60000 > Date.now() && sc === "tab") return auth
       const r = await fetch("https://web.tabbit.com/api/v0/oauth/token", {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://web.tabbit.com" },
@@ -393,6 +395,7 @@ function createPlugin(ctx = {}) {
           client_secret: "fa03b81f164397addeea1551265f2e1e21183ecc",
           grant_type: "refresh_token",
           refresh_token: ref,
+          scope: "tab",
         }).toString(),
       })
       if (!r.ok) return auth
@@ -637,6 +640,25 @@ function createPlugin(ctx = {}) {
                 let refreshTok = ""
                 try { const tj = JSON.parse(tbody); token = tj.access_token || tj.token || ""; refreshTok = tj.refresh_token || tj.refreshToken || "" } catch {}
                 if (!token) return { type: "failed", error: "换 token 返回里没 access_token：" + tbody.slice(0, 120) }
+                if (refreshTok) {
+                  try {
+                    const tr2 = await fetch("https://web.tabbit.com/api/v0/oauth/token", {
+                      method: "POST",
+                      headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://web.tabbit.com" },
+                      body: new URLSearchParams({
+                        client_id: "2dd8eb4c1ed9c344d173",
+                        client_secret: "fa03b81f164397addeea1551265f2e1e21183ecc",
+                        grant_type: "refresh_token",
+                        refresh_token: refreshTok,
+                        scope: "tab",
+                      }).toString(),
+                    })
+                    if (tr2.ok) {
+                      const j2 = await tr2.json()
+                      if (j2.access_token) { token = j2.access_token; refreshTok = j2.refresh_token || refreshTok }
+                    }
+                  } catch {}
+                }
                 let userId = loginUid
                 if (!userId) { try { userId = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sub || "" } catch {} }
                 return { type: "success", key: token, refresh: refreshTok || "", accountId: userId || undefined,
