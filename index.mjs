@@ -587,13 +587,27 @@ function createPlugin() {
                 }).catch((e) => ({ ok: false, text: async () => String(e), headers: { get: () => null } }))
                 const body = await res.text()
                 if (!res.ok) return { type: "failed", error: "登录失败：" + body.slice(0, 160) }
+                let authCode = ""
+                let loginUid = ""
+                try { const j = JSON.parse(body); authCode = (j.code || j.data?.code || ""); loginUid = (j.user_id || j.data?.user_id || "") } catch {}
+                if (!authCode) return { type: "failed", error: "登录成功但响应里没找到 code：" + body.slice(0, 140) }
+                const tr = await fetch("https://web.tabbit.com/api/v0/oauth/token", {
+                  method: "POST",
+                  headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://web.tabbit.com" },
+                  body: new URLSearchParams({
+                    client_id: "2dd8eb4c1ed9c344d173",
+                    client_secret: "fa03b81f164397addeea1551265f2e1e21183ecc",
+                    code: authCode,
+                    grant_type: "authorization_code",
+                  }).toString(),
+                }).catch((e) => ({ ok: false, text: async () => String(e) }))
+                const tbody = await tr.text()
+                if (!tr.ok) return { type: "failed", error: "换 token 失败：" + tbody.slice(0, 160) }
                 let token = ""
-                const sc = res.headers.getSetCookie ? res.headers.getSetCookie() : String(res.headers.get("set-cookie") || "").split(/,(?=[^;]+=)/)
-                for (const c of sc) { const m = /(?:^|[;,]\s*)token=([^;]+)/.exec(c); if (m) { token = m[1]; break } }
-                if (!token) { try { const j = JSON.parse(body); token = (j.token || j.data?.token || j.data?.access_token || "") } catch {} }
-                if (!token) return { type: "failed", error: "登录成功但响应里没找到 token：" + body.slice(0, 120) }
-                let userId = ""
-                try { userId = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sub || "" } catch {}
+                try { const tj = JSON.parse(tbody); token = tj.access_token || tj.token || "" } catch {}
+                if (!token) return { type: "failed", error: "换 token 返回里没 access_token：" + tbody.slice(0, 120) }
+                let userId = loginUid
+                if (!userId) { try { userId = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sub || "" } catch {} }
                 return { type: "success", key: token, accountId: userId || undefined,
                          metadata: { userId, source: "sms", site: "https://web.tabbit.com" } }
               },
